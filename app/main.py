@@ -7,19 +7,37 @@ from app.services.stock_processor import process_stock
 from app.repositories.stock_repository import StockRepository
 
 
+
 # Configuration
 BATCH_SIZE = 50
 MAX_API_CALLS_PER_SECOND = 10
 HISTORICAL_LOOKBACK_DAYS = 15
+repository = StockRepository()
+
+# Load symbols from MongoDB
+SYMBOLS = repository.get_symbols()
+
+if not SYMBOLS:
+    raise ValueError("No stock symbols found in MongoDB")
 
 # Replace or populate this list from your existing symbol source.
 # The processing code supports any number of symbols.
-SYMBOLS = [
-    "IDFCFIRSTB",
-    # "RELIANCE",
-    # "TCS",
-]
+# Load symbols dynamically from MongoDB
+symbols = repository.get_symbols()
 
+if not symbols:
+    raise ValueError("No stock symbols found in MongoDB all_symbols")
+
+print(f"Loaded {len(symbols)} stock symbols")
+
+# Process dynamically loaded symbols
+for batch_start in range(0, len(symbols), BATCH_SIZE):
+
+    batch = symbols[
+        batch_start:batch_start + BATCH_SIZE
+    ]
+
+    # Keep your existing batch processing logic here.
 
 def process_symbols_in_batches(symbols, groww_service, stock_repository):
     if not symbols:
