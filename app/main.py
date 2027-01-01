@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.integrations.groww_client import create_groww_client
 from app.services.groww_service import GrowwService
@@ -18,7 +19,14 @@ BATCH_SIZE = 50
 MAX_API_CALLS_PER_SECOND = 10
 HISTORICAL_LOOKBACK_DAYS = 15
 
-NSE_INDICES = [
+REFRESH_INTERVAL_SECONDS = 60
+
+
+# --------------------------------------------------
+# NSE Indices
+# --------------------------------------------------
+
+NSE_INDICES = sorted([
     "NIFTYAUTO",
     "FINNIFTY",
     "NIFTYMEDIA",
@@ -32,7 +40,7 @@ NSE_INDICES = [
     "NIFTY",
     "NIFTYIT",
     "NIFTYPVTBANK"
-]
+])
 
 
 # --------------------------------------------------
@@ -41,13 +49,29 @@ NSE_INDICES = [
 
 app = FastAPI(
     title="Intraday AI Stock Analyzer",
-    description="Stock analysis and NSE index data using Groww API",
+    description="Intraday stock analysis and NSE indices using Groww API",
     version="1.0.0"
 )
 
 
 # --------------------------------------------------
-# Initialize Groww and MongoDB
+# CORS Configuration
+# --------------------------------------------------
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# --------------------------------------------------
+# Initialize Groww Client and Service
 # --------------------------------------------------
 
 groww_client = create_groww_client()
@@ -56,6 +80,11 @@ groww_service = GrowwService(
     groww_client=groww_client,
     max_calls_per_second=MAX_API_CALLS_PER_SECOND
 )
+
+
+# --------------------------------------------------
+# Initialize MongoDB Repository
+# --------------------------------------------------
 
 repository = StockRepository()
 
@@ -114,7 +143,7 @@ def get_nse_indices():
 
 
 # --------------------------------------------------
-# Bullish Stocks API
+# BUY Stocks API
 # --------------------------------------------------
 
 @app.get("/api/v1/stocks/bullish")
@@ -127,7 +156,7 @@ def get_bullish_stocks():
         return {
             "success": True,
             "strategy": "INTRADAY_BULLISH",
-            "filter": "trading_decision.signal != AVOID",
+            "filter": "trading_decision.signal == BUY",
             "count": len(stocks),
             "stocks": stocks
         }
@@ -210,7 +239,7 @@ def process_symbols_in_batches(
 
                 print(f"Failed {symbol}: {exc}")
 
-        # Save each completed batch
+        # Save each completed batch to MongoDB
 
         if batch_results:
 
@@ -234,11 +263,9 @@ def process_symbols_in_batches(
 
 def main():
 
-    stock_repository = StockRepository()
-
     try:
 
-        symbols = stock_repository.get_symbols()
+        symbols = repository.get_symbols()
 
         if not symbols:
 
@@ -251,7 +278,7 @@ def main():
         results = process_symbols_in_batches(
             symbols=symbols,
             groww_service=groww_service,
-            stock_repository=stock_repository
+            stock_repository=repository
         )
 
         print(
@@ -261,7 +288,7 @@ def main():
 
     finally:
 
-        stock_repository.close()
+        repository.close()
 
 
 # --------------------------------------------------
