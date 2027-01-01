@@ -18,41 +18,130 @@ BATCH_SIZE = 50
 MAX_API_CALLS_PER_SECOND = 10
 HISTORICAL_LOOKBACK_DAYS = 15
 
+NSE_INDICES = [
+    "NIFTYAUTO",
+    "FINNIFTY",
+    "NIFTYMEDIA",
+    "NIFTYPSUBANK",
+    "NIFTYFMCG",
+    "NIFTYREALTY",
+    "NIFTYMETAL",
+    "NIFTYPHARMA",
+    "NIFTYCDTY",
+    "BANKNIFTY",
+    "NIFTY",
+    "NIFTYIT",
+    "NIFTYPVTBANK"
+]
+
 
 # --------------------------------------------------
-# FastAPI Application
+# Initialize FastAPI
 # --------------------------------------------------
 
 app = FastAPI(
     title="Intraday AI Stock Analyzer",
-    description="Intraday stock analysis using Groww API",
+    description="Stock analysis and NSE index data using Groww API",
     version="1.0.0"
 )
 
 
 # --------------------------------------------------
-# MongoDB Repository
+# Initialize Groww and MongoDB
 # --------------------------------------------------
+
+groww_client = create_groww_client()
+
+groww_service = GrowwService(
+    groww_client=groww_client,
+    max_calls_per_second=MAX_API_CALLS_PER_SECOND
+)
 
 repository = StockRepository()
 
 
 # --------------------------------------------------
-# Load Symbols from MongoDB
+# Health Check
 # --------------------------------------------------
 
-SYMBOLS = repository.get_symbols()
+@app.get("/health")
+def health_check():
 
-if not SYMBOLS:
-    raise ValueError(
-        "No stock symbols found in MongoDB all_symbols"
-    )
-
-print(f"Loaded {len(SYMBOLS)} stock symbols")
+    return {
+        "success": True,
+        "message": "Intraday AI Stock Analyzer API is running"
+    }
 
 
 # --------------------------------------------------
-# Process Symbols in Sequential Batches
+# NSE Indices API
+# --------------------------------------------------
+
+@app.get("/api/v1/indices")
+def get_nse_indices():
+
+    results = []
+    errors = []
+
+    for symbol in NSE_INDICES:
+
+        try:
+
+            quote = groww_service.fetch_live_quote(symbol)
+
+            results.append({
+                "symbol": symbol,
+                "data": quote
+            })
+
+        except Exception as exc:
+
+            errors.append({
+                "symbol": symbol,
+                "error": str(exc)
+            })
+
+    return {
+        "success": len(errors) == 0,
+        "exchange": "NSE",
+        "segment": "CASH",
+        "total_indices": len(NSE_INDICES),
+        "successful": len(results),
+        "failed": len(errors),
+        "indices": results,
+        "errors": errors
+    }
+
+
+# --------------------------------------------------
+# Bullish Stocks API
+# --------------------------------------------------
+
+@app.get("/api/v1/stocks/bullish")
+def get_bullish_stocks():
+
+    try:
+
+        stocks = repository.get_bullish_stocks()
+
+        return {
+            "success": True,
+            "strategy": "INTRADAY_BULLISH",
+            "filter": "trading_decision.signal != AVOID",
+            "count": len(stocks),
+            "stocks": stocks
+        }
+
+    except Exception as exc:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(exc)
+        )
+
+
+# --------------------------------------------------
+# Process Stock Symbols in Batches
 # --------------------------------------------------
 
 def process_symbols_in_batches(
@@ -60,8 +149,11 @@ def process_symbols_in_batches(
     groww_service,
     stock_repository
 ):
+
     if not symbols:
+
         print("No symbols configured. Nothing to process.")
+
         return []
 
     end_time = datetime.now(
@@ -102,6 +194,7 @@ def process_symbols_in_batches(
         for symbol in batch:
 
             try:
+
                 result = process_stock(
                     groww_service=groww_service,
                     symbol=symbol,
@@ -115,11 +208,10 @@ def process_symbols_in_batches(
 
             except Exception as exc:
 
-                print(
-                    f"Failed {symbol}: {exc}"
-                )
+                print(f"Failed {symbol}: {exc}")
 
         # Save each completed batch
+
         if batch_results:
 
             stock_repository.bulk_upsert(
@@ -137,65 +229,27 @@ def process_symbols_in_batches(
 
 
 # --------------------------------------------------
-# API: Get Bullish Candidate Stocks
-# --------------------------------------------------
-
-@app.get("/api/v1/stocks/bullish")
-def get_bullish_stocks():
-
-    try:
-        stocks = repository.get_bullish_stocks()
-
-        return {
-            "success": True,
-            "strategy": "INTRADAY_BULLISH",
-            "filter": "trading_decision.signal != AVOID",
-            "count": len(stocks),
-            "stocks": stocks
-        }
-
-    except Exception as exc:
-
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                f"Failed to fetch bullish stocks: {str(exc)}"
-            )
-        )
-
-
-# --------------------------------------------------
-# API: Health Check
-# --------------------------------------------------
-
-@app.get("/health")
-def health_check():
-
-    return {
-        "success": True,
-        "message": "Intraday AI Stock Analyzer is running"
-    }
-
-
-# --------------------------------------------------
-# Main Processing Function
+# Main Execution - Stock Insertion
 # --------------------------------------------------
 
 def main():
-
-    groww_client = create_groww_client()
-
-    groww_service = GrowwService(
-        groww_client=groww_client,
-        max_calls_per_second=MAX_API_CALLS_PER_SECOND
-    )
 
     stock_repository = StockRepository()
 
     try:
 
+        symbols = stock_repository.get_symbols()
+
+        if not symbols:
+
+            raise ValueError(
+                "No stock symbols found in MongoDB all_symbols"
+            )
+
+        print(f"Loaded {len(symbols)} stock symbols")
+
         results = process_symbols_in_batches(
-            symbols=SYMBOLS,
+            symbols=symbols,
             groww_service=groww_service,
             stock_repository=stock_repository
         )
@@ -215,4 +269,5 @@ def main():
 # --------------------------------------------------
 
 if __name__ == "__main__":
+
     main()
